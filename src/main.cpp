@@ -1,20 +1,21 @@
 // =============================================================
-//  main.cpp  —  Adafruit RP2040 ThinkInk + 7.5" Tricolor eInk
+//  main.cpp  —  Adafruit Feather ESP32-S3 + 7.5" Tricolor eInk
 //               MQTT data display  (subscribe-only)
 //
 //  Hardware:
-//    • Adafruit Feather RP2040 ThinkInk (#5727)
-//    • 7.5" 800×480 Tri-Color eInk bare display (#6415) via 24-pin FPC
-//    • Adafruit AirLift FeatherWing (#4264) — ESP32 WiFi co-processor
+//    • Adafruit Feather ESP32-S3 (#5323) — onboard WiFi
+//    • eInk Feather Friend w/ 32KB SRAM (#4446) — stacked directly
+//    • 7.5" 800×480 Tri-Color eInk panel (UC8179)
 //
 //  Flow:
-//    setup()  : hardware init → WiFi → NTP → MQTT subscribe → first render
+//    setup()  : display init → WiFi → NTP → MQTT subscribe → first render
 //    loop()   : MQTT keep-alive → timed re-render every minute
 //
 //  To add/change displayed values: edit Config::TILES[] in config.h.
 // =============================================================
 
 #include <Arduino.h>
+#include <esp_task_wdt.h>
 #include "config.h"
 #include "wifiComs.h"
 #include "mqttClient.h"
@@ -29,6 +30,7 @@ static unsigned long lastWifiCheckMs  = 0;
 
 constexpr unsigned long NTP_UPDATE_INTERVAL_MS  = 5UL * 60UL * 1000UL;  // 5 min
 constexpr unsigned long WIFI_CHECK_INTERVAL_MS  = 10UL * 1000UL;         // 10 s
+constexpr unsigned long STALE_DATA_REBOOT_MS    = 2UL * 60UL * 60UL * 1000UL;  // 2 h
 
 // ------------------------------------------------------------------
 void setup() {
@@ -36,15 +38,17 @@ void setup() {
     delay(1500);
     Serial.println("\n=== eInk Water Display booting ===");
 
+    // Hardware watchdog — reboots if loop stalls for > 60 s
+    esp_task_wdt_init(60, true);
+    esp_task_wdt_add(NULL);
+
     // 1) eInk display — init first so we can show a splash/status
     displaySetup();
 
-    // 2) WiFi hardware (AirLift co-processor)
-    initWiFiHardware();
+    // 2) WiFi
     connectToWiFi();
 
-    // 3) NTP time (WiFi must be up)
-    // (called inside connectToWiFi() on success)
+    // 3) NTP time (called inside connectToWiFi() on success)
 
     // 4) MQTT subscriber setup
     mqttSetup();
@@ -52,6 +56,7 @@ void setup() {
 
     // 5) First render — shows "--" placeholders until MQTT data arrives
     lastRenderMs = millis();
+    esp_task_wdt_reset();  // give a fresh 60 s window for the blocking EPD refresh
     displayRender(true);   // full refresh on boot
 
     Serial.println("=== Setup complete. Entering loop. ===");
@@ -82,15 +87,22 @@ void loop() {
     if (timerFired) {
         lastRenderMs = now;
         updateTimeCache();   // refresh time just before rendering
+        esp_task_wdt_reset();
         displayRender();
     }
 
     // --- Immediate render if new data arrived and was explicitly requested ---
-    // (call displayRequestRender() from anywhere to trigger a refresh)
     if (!timerFired && displayRenderRequested()) {
+        esp_task_wdt_reset();
         displayRender();
     }
 
-    // Small yield to keep the RP2040 USB stack happy
-    delay(10);
+    // --- Reboot if no MQTT data received for 2 hours ---
+    if (mqttDataAgeMs() > STALE_DATA_REBOOT_MS) {
+        Serial.println("[WATCHDOG] No MQTT data for 2 hours — rebooting.");
+        esp_restart();
+    }
+
+    esp_task_wdt_reset();
+    yield();
 }

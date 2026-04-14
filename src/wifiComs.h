@@ -12,13 +12,6 @@
 #include "config.h"
 
 // ------------------------------------------------------------------
-// Globals
-// ------------------------------------------------------------------
-extern bool          isNtpTimeConnected;
-extern unsigned long wifiCheckMs;
-extern unsigned long lastWaitLogMs;
-
-// ------------------------------------------------------------------
 // Forward declarations
 // ------------------------------------------------------------------
 void connectToWiFi();
@@ -32,12 +25,10 @@ int   getTimeInt(const String& key);
 // ------------------------------------------------------------------
 // Implementation
 // ------------------------------------------------------------------
-#ifndef WIFICOMS_IMPL
-#define WIFICOMS_IMPL
 
-bool          isNtpTimeConnected = false;
-unsigned long wifiCheckMs        = 0;
-unsigned long lastWaitLogMs      = 0;
+inline bool          isNtpTimeConnected = false;
+inline unsigned long wifiCheckMs        = 0;
+inline unsigned long lastWaitLogMs      = 0;
 
 // ------------------------------------------------------------------
 // WiFi
@@ -148,4 +139,3 @@ String getTimeString(const String& key) {
     return String(buf);
 }
 
-#endif // WIFICOMS_IMPL

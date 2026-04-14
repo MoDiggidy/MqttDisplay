@@ -23,15 +23,17 @@
 // ------------------------------------------------------------------
 namespace DisplayData {
     // Raw display string for each tile ("--" = not yet received)
-    static String values[Config::TILE_COUNT];
-    static bool   fresh[Config::TILE_COUNT];   // true = new data since last render
-    static bool   anyFresh = false;
+    static String        values[Config::TILE_COUNT];
+    static bool          fresh[Config::TILE_COUNT];   // true = new data since last render
+    static bool          anyFresh   = false;
+    static unsigned long lastDataMs = 0;   // millis() of last received message
 
     static void init() {
         for (int i = 0; i < Config::TILE_COUNT; i++) {
             values[i] = "--";
             fresh[i]  = false;
         }
+        lastDataMs = millis();
     }
 
     static void set(int idx, const String& v) {
@@ -39,6 +41,7 @@ namespace DisplayData {
         values[idx]  = v;
         fresh[idx]   = true;
         anyFresh     = true;
+        lastDataMs   = millis();
     }
 
     static void clearFresh() {
@@ -55,15 +58,14 @@ static PubSubClient _mqttClient(_mqttWifiClient);
 
 static unsigned long _nextMqttAttemptMs = 0;
 static unsigned long _mqttBackoffMs     = Config::MQTT::backoffMinMs;
+static char          _lwtTopic[64];
 
 // ------------------------------------------------------------------
 // Callback — matches incoming topic to a tile, extracts value
 // ------------------------------------------------------------------
 static void _mqttCallback(char* topic, byte* payload, unsigned int length) {
     String tStr(topic);
-    String msg;
-    msg.reserve(length + 2);
-    for (unsigned int i = 0; i < length; i++) msg += (char)payload[i];
+    String msg((char*)payload, length);
 
     Serial.printf("[MQTT] %s => %s\n", topic, msg.c_str());
 
@@ -124,6 +126,8 @@ static void _mqttCallback(char* topic, byte* payload, unsigned int length) {
 
 void mqttSetup() {
     DisplayData::init();
+    snprintf(_lwtTopic, sizeof(_lwtTopic), "6556/display/%s/lwt",
+             Config::MQTT::clientId());
     _mqttClient.setServer(Config::MQTT::server(), Config::MQTT::port());
     _mqttClient.setCallback(_mqttCallback);
     _mqttClient.setBufferSize(1024);
@@ -140,7 +144,7 @@ bool mqttConnect(bool force = false) {
         Config::MQTT::clientId(),
         Config::MQTT::user(),
         Config::MQTT::pass(),
-        Config::MQTT::lwt().c_str(),  // LWT topic
+        _lwtTopic,  // LWT topic
         /*qos=*/1, /*retain=*/true,
         "offline"
     );
@@ -158,7 +162,7 @@ bool mqttConnect(bool force = false) {
     _nextMqttAttemptMs = 0;
 
     // Announce online
-    _mqttClient.publish(Config::MQTT::lwt().c_str(), "online", true);
+    _mqttClient.publish(_lwtTopic, "online", true);
 
     // Subscribe to every tile topic
     for (int i = 0; i < Config::TILE_COUNT; i++) {
@@ -170,7 +174,7 @@ bool mqttConnect(bool force = false) {
 }
 
 void mqttLoop() {
-    if (!_mqttClient.connected()) {
+    if (!_mqttClient.connected() && millis() >= _nextMqttAttemptMs) {
         mqttConnect();
     }
     _mqttClient.loop();
@@ -178,4 +182,8 @@ void mqttLoop() {
 
 bool mqttConnected() {
     return _mqttClient.connected();
+}
+
+unsigned long mqttDataAgeMs() {
+    return millis() - DisplayData::lastDataMs;
 }

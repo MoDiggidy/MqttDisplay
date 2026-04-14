@@ -43,7 +43,7 @@ ThinkInk_750_Tricolor_AABMFGNR display(
 // ------------------------------------------------------------------
 // Module state
 // ------------------------------------------------------------------
-static uint8_t _refreshCount   = 0;
+static uint16_t _refreshCount  = 0;
 static bool    _displayStarted = false;
 static bool    _renderRequested = false;
 
